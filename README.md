@@ -4,19 +4,19 @@ An interactive tool that backs up **VMs and LXC containers** on a Proxmox VE nod
 
 ## Run it (one command)
 
-This repo is **private**, so the command asks for a GitHub token first. The token isn't saved in your shell history. Paste this into the Proxmox host shell as root:
+Paste this into the **Proxmox host shell** as root (Datacenter → your node → Shell):
 
 ```bash
-read -rsp "GitHub token: " GH_TOKEN; echo; bash -c "$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.raw" https://api.github.com/repos/Blueline-Sec-644/proxmox-backup-all/contents/pve-backup-all.sh)"; unset GH_TOKEN
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/Blueline-Sec-644/proxmox-backup-all/main/pve-backup-all.sh)"
 ```
 
-### Getting a token (one-time)
-GitHub → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token:
-- Repository access: **Only select repositories** → `proxmox-backup-all`
-- Permissions → Repository → **Contents: Read-only**
-- Expiration: your choice
+Want to read the script before running it? (A good habit with any script piped from the internet.)
 
-The token can only read this one repo.
+```bash
+curl -fsSL https://raw.githubusercontent.com/Blueline-Sec-644/proxmox-backup-all/main/pve-backup-all.sh -o pve-backup-all.sh
+less pve-backup-all.sh
+bash pve-backup-all.sh
+```
 
 ## What it asks you
 
@@ -58,3 +58,8 @@ You can also restore from the GUI: Storage → Backups → Restore.
 - Run it as root on the Proxmox host. It backs up guests on **that node** only.
 - For LXC, snapshot mode needs snapshot-capable storage (ZFS, LVM-thin, Ceph). Otherwise vzdump falls back to suspend.
 - If a guest fails, the script carries on with the rest and lists the failures at the end. Logs are kept in `/var/log/pve-backup-all/`.
+- Requirements: Proxmox VE 7.2 or newer (for backup notes); everything else (`vzdump`, `whiptail`) ships with Proxmox.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Use at your own risk, and test a restore before you rely on any backup.
