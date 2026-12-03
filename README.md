@@ -10,14 +10,6 @@ Paste this into the **Proxmox host shell** as root (Datacenter → your node →
 bash -c "$(curl -fsSL https://raw.githubusercontent.com/Blueline-Sec-644/proxmox-backup-all/main/pve-backup-all.sh)"
 ```
 
-Want to read the script before running it? (A good habit with any script piped from the internet.)
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/Blueline-Sec-644/proxmox-backup-all/main/pve-backup-all.sh -o pve-backup-all.sh
-less pve-backup-all.sh
-bash pve-backup-all.sh
-```
-
 ## What it asks you
 
 1. **LXC containers**: a checklist of every container with its ID, name and status, running and stopped. **Nothing is ticked**, so tick the ones you want backed up.
