@@ -3,12 +3,13 @@
 #  pve-backup-all.sh — interactive backup of VMs and LXC containers on Proxmox
 #
 #  Run on the Proxmox host shell as root. Every choice is asked in a menu:
-#    1. Which guests to back up (checklist, all ticked by default)
-#    2. Backup mode: snapshot / suspend / stop
-#    3. Where to save: any Proxmox backup storage or a custom directory
-#    4. Compression
-#    5. Retention (Proxmox storage only): keep everything or keep last N
-#    6. Final confirmation — nothing runs before you say Yes
+#    1. Which LXC containers to back up (checklist, all ticked)
+#    2. Which VMs to back up (checklist, all ticked)
+#    3. Backup mode: snapshot / suspend / stop
+#    4. Where to save: any Proxmox backup storage or a custom directory
+#    5. Compression
+#    6. Retention (Proxmox storage only): keep everything or keep last N
+#    7. Final confirmation — nothing runs before you say Yes
 #
 #  Each backup is labelled with guest NAME, ID and TIMESTAMP:
 #    Proxmox storage  -> vzdump-<type>-<ID>-<timestamp>.<ext>, name in Notes,
@@ -18,7 +19,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSION="2.0.0"
+VERSION="2.1.0"
 TITLE="Proxmox Backup All v$VERSION"
 LOG_DIR="/var/log/pve-backup-all"
 
@@ -30,8 +31,9 @@ warn() { printf '%s[WARN]%s %s\n' "$Y" "$N" "$*"; }
 die()  { printf '%s[ERROR]%s %s\n' "$R" "$N" "$*" >&2; exit 1; }
 cancelled() { clear; printf '%sCancelled — nothing was backed up.%s\n' "$Y" "$N"; exit 0; }
 
-# whiptail wrapper: returns the answer on stdout, exits cleanly on Cancel/Esc
-wt() { whiptail --backtitle "$TITLE" "$@" 3>&1 1>&2 2>&3 || cancelled; }
+# whiptail wrapper: answer on stdout, non-zero on Cancel/Esc.
+# Always call as:  VAR=$(wt ...) || cancelled
+wt() { whiptail --backtitle "$TITLE" "$@" 3>&1 1>&2 2>&3; }
 
 human_kib() {
   awk -v k="${1:-0}" 'BEGIN{ split("KiB MiB GiB TiB PiB",u," "); i=1; v=k+0;
@@ -77,7 +79,8 @@ whiptail --backtitle "$TITLE" --title "Proxmox Backup All" --yesno \
 Found ${#G_IDS[@]} guest(s).
 
 You'll choose:
-  • which guests to back up
+  • which LXC containers to back up
+  • which virtual machines to back up
   • backup mode (snapshot / suspend / stop)
   • where to save the backups
   • compression and retention
@@ -86,27 +89,41 @@ Nothing runs until you confirm at the end.
 
 Continue?" 20 64 || cancelled
 
-# ---- 1. guest selection ----
-CHECK_ITEMS=()
-for id in "${G_IDS[@]}"; do
-  t="${G_TYPE[$id]}"; [[ $t == qemu ]] && t="VM " || t="LXC"
-  CHECK_ITEMS+=("$id" "$(printf '%s  %-24s %s' "$t" "${G_NAME[$id]}" "${G_STATUS[$id]}")" "ON")
-done
-h=$(( ${#G_IDS[@]} > 12 ? 12 : ${#G_IDS[@]} ))
-SEL=$(wt --title "1/5  Select guests" --separate-output --checklist \
-"SPACE = tick/untick, ENTER = continue.
-All guests are ticked. Untick the ones you DON'T want backed up." \
-  $((h + 10)) 72 "$h" "${CHECK_ITEMS[@]}")
-mapfile -t RUN_IDS <<< "$SEL"
-RUN_IDS=("${RUN_IDS[@]//\"/}")
-[[ -n "${RUN_IDS[0]:-}" ]] || { whiptail --backtitle "$TITLE" --msgbox "No guests selected. Exiting." 8 40; cancelled; }
+# ---- 1 & 2. guest selection: LXC containers first, then VMs ----
+# select_guests <qemu|lxc> <title> <label>  -> prints selected IDs, one per line
+select_guests() {
+  local want="$1" title="$2" label="$3" id items=() count=0 h sel
+  for id in "${G_IDS[@]}"; do
+    [[ "${G_TYPE[$id]}" == "$want" ]] || continue
+    items+=("$id" "$(printf '%-24s %s' "${G_NAME[$id]}" "${G_STATUS[$id]}")" "ON")
+    count=$((count+1))
+  done
+  if [[ $count -eq 0 ]]; then
+    whiptail --backtitle "$TITLE" --title "$title" --msgbox "No $label found on this node — skipping." 8 56 >&2
+    return 0
+  fi
+  h=$(( count > 12 ? 12 : count ))
+  sel=$(wt --title "$title" --separate-output --checklist \
+"$count $label found (running and stopped).
+SPACE = tick/untick, ENTER = continue.
+All are ticked. Untick the ones you DON'T want backed up." \
+    $((h + 11)) 72 "$h" "${items[@]}") || return 1
+  printf '%s\n' "${sel//\"/}"
+}
+
+SEL_LXC=$(select_guests lxc  "1/6  LXC containers"  "LXC containers") || cancelled
+SEL_VM=$(select_guests  qemu "2/6  Virtual machines" "virtual machines") || cancelled
+
+RUN_IDS=()
+while read -r id; do [[ -n "$id" ]] && RUN_IDS+=("$id"); done <<< "$SEL_LXC"$'\n'"$SEL_VM"
+[[ ${#RUN_IDS[@]} -gt 0 ]] || { whiptail --backtitle "$TITLE" --msgbox "No guests selected. Exiting." 8 40; cancelled; }
 
 # ---- 2. mode ----
-MODE=$(wt --title "2/5  Backup mode" --radiolist \
+MODE=$(wt --title "3/6  Backup mode" --radiolist \
 "Choose the backup mode (SPACE to select, ENTER to continue):" 16 76 3 \
   "stop"     "Shut down, back up, start again (most consistent)" ON \
   "snapshot" "Live backup, no downtime" OFF \
-  "suspend"  "Pause briefly during backup, short downtime" OFF)
+  "suspend"  "Pause briefly during backup, short downtime" OFF) || cancelled
 
 # ---- 3. destination ----
 STORAGE=""; DUMPDIR=""; ST_TYPE=""
@@ -120,16 +137,16 @@ done < <(pvesm status --content backup 2>/dev/null | awk 'NR>1')
 MENU_ITEMS+=("custom" "Custom directory path (USB, NFS mount, ...)")
 
 n_items=$(( ${#MENU_ITEMS[@]} / 2 )); h=$(( n_items > 10 ? 10 : n_items ))
-DEST=$(wt --title "3/5  Where to save" --menu \
+DEST=$(wt --title "4/6  Where to save" --menu \
 "Choose where to save the backups.
 (Only storages with 'VZDump backup file' content are listed.)" \
-  $((h + 10)) 72 "$h" "${MENU_ITEMS[@]}")
+  $((h + 10)) 72 "$h" "${MENU_ITEMS[@]}") || cancelled
 
 if [[ "$DEST" == "custom" ]]; then
   while true; do
-    DUMPDIR=$(wt --title "3/5  Custom directory" --inputbox \
+    DUMPDIR=$(wt --title "4/6  Custom directory" --inputbox \
 "Full path of the directory to save to (e.g. /mnt/usb/backups).
-A folder pve-backup_<timestamp> will be created inside it." 11 72 "/mnt/backups")
+A folder pve-backup_<timestamp> will be created inside it." 11 72 "/mnt/backups") || cancelled
     DUMPDIR="${DUMPDIR%/}"
     if [[ "$DUMPDIR" != /* ]]; then
       whiptail --backtitle "$TITLE" --msgbox "Path must start with /" 8 40; continue
@@ -152,24 +169,24 @@ fi
 if [[ "$ST_TYPE" == "pbs" ]]; then
   COMPRESS="zstd"   # PBS always compresses/deduplicates itself
 else
-  COMPRESS=$(wt --title "4/5  Compression" --radiolist \
+  COMPRESS=$(wt --title "5/6  Compression" --radiolist \
 "Choose compression:" 14 70 4 \
     "zstd" "Fast and small (recommended)" ON \
     "gzip" "Slower, widely compatible" OFF \
     "lzo"  "Fastest, larger files" OFF \
-    "0"    "No compression" OFF)
+    "0"    "No compression" OFF) || cancelled
 fi
 
 # ---- 5. retention ----
 PRUNE=""
 if [[ -n "$STORAGE" ]]; then
-  RET=$(wt --title "5/5  Retention" --radiolist \
+  RET=$(wt --title "6/6  Retention" --radiolist \
 "What to do with OLDER backups of the selected guests on '$STORAGE'?" 13 76 2 \
     "keep-all" "Keep all old backups (delete nothing)" ON \
-    "keep-last" "Keep only the newest N backups per guest" OFF)
+    "keep-last" "Keep only the newest N backups per guest" OFF) || cancelled
   if [[ "$RET" == "keep-last" ]]; then
     while true; do
-      KEEP=$(wt --title "5/5  Retention" --inputbox "Keep how many backups per guest (including this one)?" 9 64 "3")
+      KEEP=$(wt --title "6/6  Retention" --inputbox "Keep how many backups per guest (including this one)?" 9 64 "3") || cancelled
       [[ "$KEEP" =~ ^[1-9][0-9]*$ ]] && break
       whiptail --backtitle "$TITLE" --msgbox "Enter a whole number, 1 or more." 8 44
     done

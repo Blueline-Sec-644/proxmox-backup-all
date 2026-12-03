@@ -20,15 +20,19 @@ The token can only read this one repo.
 
 ## What it asks you
 
-1. **Select guests**: a checklist of every VM and LXC with its ID, name and status. All of them start ticked; untick the ones to skip.
-2. **Backup mode**:
+1. **LXC containers**: a checklist of every container with its ID, name and status, running and stopped. All of them start ticked; untick the ones to skip.
+2. **Virtual machines**: the same checklist for every VM.
+   If the node has no containers or no VMs, it tells you so and skips that question.
+3. **Backup mode**:
    - **stop**: shut down, back up, start again. This is the most consistent. Guests that were off stay off.
    - **snapshot**: live backup, no downtime
    - **suspend**: the guest is paused for a short time
-3. **Where to save**: every active Proxmox storage that accepts backups, shown with its free space, or a **custom directory** (USB, NFS mount, ...). It offers to create the directory if it doesn't exist.
-4. **Compression**: zstd, gzip, lzo or none. This is skipped for Proxmox Backup Server storage, which compresses on its own.
-5. **Retention** (Proxmox storage only): keep all old backups, or keep only the newest N per guest.
-6. **Confirm**: a full summary, then Yes/No.
+4. **Where to save**: every active Proxmox storage that accepts backups, shown with its free space, or a **custom directory** (USB, NFS mount, ...). It offers to create the directory if it doesn't exist.
+5. **Compression**: zstd, gzip, lzo or none. This is skipped for Proxmox Backup Server storage, which compresses on its own.
+6. **Retention** (Proxmox storage only): keep all old backups, or keep only the newest N per guest.
+7. **Confirm**: a full summary, then Yes/No.
+
+Stopped guests are backed up too, and they stay stopped.
 
 Cancel or Esc at any step exits without backing anything up.
 
