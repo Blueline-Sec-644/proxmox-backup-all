@@ -19,7 +19,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSION="2.2.0"
+VERSION="2.3.0"
 TITLE="Proxmox Backup All v$VERSION"
 LOG_DIR="/var/log/pve-backup-all"
 
@@ -199,28 +199,76 @@ if [[ -n "$STORAGE" ]]; then
   fi
 fi
 
-# ---- confirmation ----
+# ---- review (scrollable, full list) + confirmation ----
 TS="$(date +%Y-%m-%d_%H-%M-%S)"
-LIST=""
+
+# terminal size -> dialog size
+read -r T_LINES T_COLS < <(stty size </dev/tty 2>/dev/null || echo "24 80")
+[[ "$T_LINES" =~ ^[0-9]+$ && "$T_LINES" -ge 15 ]] || T_LINES=24
+[[ "$T_COLS"  =~ ^[0-9]+$ && "$T_COLS"  -ge 60 ]] || T_COLS=80
+
+# one guest entry, fixed width (40 chars)
+fmt_guest() { printf '%-5s %-22.22s %-8s' "$1" "${G_NAME[$1]}" "${G_STATUS[$1]}"; }
+
+# print a list of IDs in two columns (if the terminal is wide enough), else one
+print_cols() {
+  local ids=("$@") n=${#ids[@]} half i
+  if (( T_COLS >= 92 && n > 1 )); then
+    half=$(( (n + 1) / 2 ))
+    for (( i=0; i<half; i++ )); do
+      if (( i + half < n )); then
+        printf '  %s   %s\n' "$(fmt_guest "${ids[$i]}")" "$(fmt_guest "${ids[$((i+half))]}")"
+      else
+        printf '  %s\n' "$(fmt_guest "${ids[$i]}")"
+      fi
+    done
+  else
+    for i in "${ids[@]}"; do printf '  %s\n' "$(fmt_guest "$i")"; done
+  fi
+}
+
+R_LXC=(); R_VM=()
 for id in "${RUN_IDS[@]}"; do
-  t="${G_TYPE[$id]}"; [[ $t == qemu ]] && t="VM " || t="LXC"
-  LIST+="  $id  $t  ${G_NAME[$id]}  (${G_STATUS[$id]})"$'\n'
+  [[ "${G_TYPE[$id]}" == lxc ]] && R_LXC+=("$id") || R_VM+=("$id")
 done
+
+REVIEW="$(mktemp)"
+{
+  echo "SETTINGS"
+  echo "  Mode:         $MODE"
+  echo "  Destination:  $DEST_LABEL"
+  echo "  Free space:   $DEST_FREE"
+  echo "  Compression:  $COMPRESS"
+  echo "  Retention:    ${PRUNE:-keep all}"
+  echo
+  echo "LXC CONTAINERS (${#R_LXC[@]})"
+  if [[ ${#R_LXC[@]} -gt 0 ]]; then print_cols "${R_LXC[@]}"; else echo "  (none)"; fi
+  echo
+  echo "VIRTUAL MACHINES (${#R_VM[@]})"
+  if [[ ${#R_VM[@]} -gt 0 ]]; then print_cols "${R_VM[@]}"; else echo "  (none)"; fi
+  echo
+  echo "TOTAL: ${#RUN_IDS[@]} guest(s)"
+} > "$REVIEW"
+
+need_h=$(( $(wc -l < "$REVIEW") + 7 ))
+box_h=$(( need_h < T_LINES - 2 ? need_h : T_LINES - 2 ))
+box_w=$(( T_COLS >= 92 ? (T_COLS - 4 < 100 ? T_COLS - 4 : 100) : T_COLS - 4 ))
+
+whiptail --backtitle "$TITLE" --title "Review: ${#RUN_IDS[@]} guest(s)  (arrows / PgUp / PgDn to scroll, ENTER when done)" \
+  --scrolltext --textbox "$REVIEW" "$box_h" "$box_w" || { rm -f "$REVIEW"; cancelled; }
+rm -f "$REVIEW"
+
 EXTRA=""
-[[ "$MODE" == "stop" ]] && EXTRA+=$'\nRunning guests will be shut down one at a time, then started again.'
-[[ -n "$PRUNE" ]] && EXTRA+=$'\n'"OLDER backups beyond the newest $KEEP per guest WILL BE DELETED."
+[[ "$MODE" == "stop" ]] && EXTRA+=$'\n\n'"Running guests will be shut down one at a time, then started again."
+[[ -n "$PRUNE" ]] && EXTRA+=$'\n\n'"OLDER backups beyond the newest $KEEP per guest WILL BE DELETED."
 
-whiptail --backtitle "$TITLE" --title "Confirm" --scrolltext --yesno \
-"Guests (${#RUN_IDS[@]}):
-$LIST
+whiptail --backtitle "$TITLE" --title "Confirm" --yesno \
+"Back up ${#RUN_IDS[@]} guest(s): ${#R_LXC[@]} LXC, ${#R_VM[@]} VM
+
 Mode:         $MODE
-Destination:  $DEST_LABEL
-Free space:   $DEST_FREE
-Compression:  $COMPRESS
-Retention:    ${PRUNE:-keep all}
-$EXTRA
+Destination:  $DEST_LABEL$EXTRA
 
-Start the backup now?" 24 76 || cancelled
+Start the backup now?" 16 72 || cancelled
 
 clear
 
