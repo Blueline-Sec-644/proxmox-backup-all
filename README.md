@@ -48,9 +48,14 @@ The filenames are left as standard vzdump names so restore keeps working from th
 ## Restore
 
 ```bash
-qmrestore /path/vzdump-qemu-100-....vma.zst 100       # VM
-pct restore 200 /path/vzdump-lxc-200-....tar.zst      # LXC
+# Virtual machine
+qmrestore <your-backup-file-path> <vm-id>
+
+# LXC container
+pct restore <container-id> <your-backup-file-path>
 ```
+
+Replace everything in `<...>`, including the arrows. Note the order: `qmrestore` takes the file first, `pct restore` takes the ID first.
 
 You can also restore from the GUI: Storage → Backups → Restore.
 
