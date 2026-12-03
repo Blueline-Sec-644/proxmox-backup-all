@@ -3,9 +3,9 @@
 #  pve-backup-all.sh — interactive backup of VMs and LXC containers on Proxmox
 #
 #  Run on the Proxmox host shell as root. Every choice is asked in a menu:
-#    1. Which LXC containers to back up (checklist, all ticked)
-#    2. Which VMs to back up (checklist, all ticked)
-#    3. Backup mode: snapshot / suspend / stop
+#    1. Which LXC containers to back up (checklist, nothing ticked)
+#    2. Which VMs to back up (checklist, nothing ticked)
+#    3. Backup mode: snapshot (default) / suspend / stop
 #    4. Where to save: any Proxmox backup storage or a custom directory
 #    5. Compression
 #    6. Retention (Proxmox storage only): keep everything or keep last N
@@ -19,7 +19,7 @@
 # =============================================================================
 set -uo pipefail
 
-VERSION="2.1.0"
+VERSION="2.2.0"
 TITLE="Proxmox Backup All v$VERSION"
 LOG_DIR="/var/log/pve-backup-all"
 
@@ -95,7 +95,7 @@ select_guests() {
   local want="$1" title="$2" label="$3" id items=() count=0 h sel
   for id in "${G_IDS[@]}"; do
     [[ "${G_TYPE[$id]}" == "$want" ]] || continue
-    items+=("$id" "$(printf '%-24s %s' "${G_NAME[$id]}" "${G_STATUS[$id]}")" "ON")
+    items+=("$id" "$(printf '%-24s %s' "${G_NAME[$id]}" "${G_STATUS[$id]}")" "OFF")
     count=$((count+1))
   done
   if [[ $count -eq 0 ]]; then
@@ -106,24 +106,29 @@ select_guests() {
   sel=$(wt --title "$title" --separate-output --checklist \
 "$count $label found (running and stopped).
 SPACE = tick/untick, ENTER = continue.
-All are ticked. Untick the ones you DON'T want backed up." \
+Nothing is ticked. Tick the ones you WANT backed up." \
     $((h + 11)) 72 "$h" "${items[@]}") || return 1
   printf '%s\n' "${sel//\"/}"
 }
 
-SEL_LXC=$(select_guests lxc  "1/6  LXC containers"  "LXC containers") || cancelled
-SEL_VM=$(select_guests  qemu "2/6  Virtual machines" "virtual machines") || cancelled
+while true; do
+  SEL_LXC=$(select_guests lxc  "1/6  LXC containers"  "LXC containers") || cancelled
+  SEL_VM=$(select_guests  qemu "2/6  Virtual machines" "virtual machines") || cancelled
+  RUN_IDS=()
+  while read -r id; do [[ -n "$id" ]] && RUN_IDS+=("$id"); done <<< "$SEL_LXC"$'\n'"$SEL_VM"
+  [[ ${#RUN_IDS[@]} -gt 0 ]] && break
+  whiptail --backtitle "$TITLE" --title "Nothing selected" --yesno \
+"You didn't tick any containers or VMs.
 
-RUN_IDS=()
-while read -r id; do [[ -n "$id" ]] && RUN_IDS+=("$id"); done <<< "$SEL_LXC"$'\n'"$SEL_VM"
-[[ ${#RUN_IDS[@]} -gt 0 ]] || { whiptail --backtitle "$TITLE" --msgbox "No guests selected. Exiting." 8 40; cancelled; }
+Go back and choose?  (No = exit)" 10 56 || cancelled
+done
 
-# ---- 2. mode ----
+# ---- 3. mode ----
 MODE=$(wt --title "3/6  Backup mode" --radiolist \
 "Choose the backup mode (SPACE to select, ENTER to continue):" 16 76 3 \
-  "stop"     "Shut down, back up, start again (most consistent)" ON \
-  "snapshot" "Live backup, no downtime" OFF \
-  "suspend"  "Pause briefly during backup, short downtime" OFF) || cancelled
+  "snapshot" "Live backup, no downtime (default)" ON \
+  "suspend"  "Pause briefly during backup, short downtime" OFF \
+  "stop"     "Shut down, back up, start again (most consistent)" OFF) || cancelled
 
 # ---- 3. destination ----
 STORAGE=""; DUMPDIR=""; ST_TYPE=""

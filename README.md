@@ -20,13 +20,13 @@ The token can only read this one repo.
 
 ## What it asks you
 
-1. **LXC containers**: a checklist of every container with its ID, name and status, running and stopped. All of them start ticked; untick the ones to skip.
+1. **LXC containers**: a checklist of every container with its ID, name and status, running and stopped. **Nothing is ticked**, so tick the ones you want backed up.
 2. **Virtual machines**: the same checklist for every VM.
-   If the node has no containers or no VMs, it tells you so and skips that question.
-3. **Backup mode**:
-   - **stop**: shut down, back up, start again. This is the most consistent. Guests that were off stay off.
+   If the node has no containers or no VMs, it tells you so and skips that question. If you tick nothing in either list, it asks whether to go back and choose.
+3. **Backup mode** (default: snapshot):
    - **snapshot**: live backup, no downtime
    - **suspend**: the guest is paused for a short time
+   - **stop**: shut down, back up, start again. This is the most consistent. Guests that were off stay off.
 4. **Where to save**: every active Proxmox storage that accepts backups, shown with its free space, or a **custom directory** (USB, NFS mount, ...). It offers to create the directory if it doesn't exist.
 5. **Compression**: zstd, gzip, lzo or none. This is skipped for Proxmox Backup Server storage, which compresses on its own.
 6. **Retention** (Proxmox storage only): keep all old backups, or keep only the newest N per guest.
